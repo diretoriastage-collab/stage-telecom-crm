@@ -129,7 +129,7 @@ function dataParaBR(d) {
 }
 
 // ===== CONFIGURAÇÕES =====
-const GOOGLE_SHEET_VENDAS_URL = 'https://script.google.com/macros/s/AKfycbz3wZViyORj5wzVT0rZxotjyPu3VZ04ir7wZ3qOUXNYooGHRT2loaN3kj_-hCHBFSBg2A/exec';
+const GOOGLE_SHEET_VENDAS_URL = 'https://script.google.com/macros/s/AKfycbwSnjcwGLyqcdTrjcNetQLv09Rjjli6fVurJmRoXGp6uayLgaF3KVMuhecss-_1IOcMaw/exec';
 const STAGE_FRONTEND_VERSAO = '20260924-STABLE-SYNC-6';
 
 let sessao = null;
@@ -1055,6 +1055,10 @@ async function stageEsperarVendaNoServidor(uuid, tentativas = 2, intervalo = 450
         if (i < tentativas - 1) await stageDormir(intervalo);
     }
     return ultimo;
+}
+
+function stageAprovacaoConfirmada(resposta) {
+    return !!(resposta && resposta.ok && resposta.aprovacaoCompleta === true);
 }
 
 async function stageEnviarPendenteRobusto(venda) {
@@ -2295,22 +2299,19 @@ async function fecharModalAtivacao() {
                 return;
             }
 
+            const parametrosAprovacao = {
+                uuid: a.id, status: 'APROVADO', contrato: a.contrato,
+                infoData: a.infoData, infoPeriodo: a.infoPeriodo,
+                ativadoPor: a.ativadoPor, observacao: a.observacao, origemVenda: a.origemVenda
+            };
             try {
                 // O backend já possui os dados completos em PENDENTES. Enviamos
                 // somente os campos realmente necessários para reduzir drasticamente
                 // a URL e a chance de falha de comunicação.
-                const resp = await fetchFromGS('aprovarVenda', {
-                    uuid: a.id,
-                    status: 'APROVADO',
-                    contrato: a.contrato,
-                    infoData: a.infoData,
-                    infoPeriodo: a.infoPeriodo,
-                    ativadoPor: a.ativadoPor,
-                    observacao: a.observacao,
-                    origemVenda: a.origemVenda
-                }, { cache: false, dedupe: false, retries: 0, timeoutMs: 12000 });
+                const resp = await fetchFromGS('aprovarVenda', parametrosAprovacao,
+                    { cache: false, dedupe: false, retries: 0, timeoutMs: 25000 });
 
-                if (!resp || !resp.ok) {
+                if (!stageAprovacaoConfirmada(resp)) {
                     throw new Error((resp && resp.erro) || 'O servidor não confirmou a aprovação.');
                 }
 
@@ -2343,8 +2344,20 @@ async function fecharModalAtivacao() {
 
                 // Timeout não significa que a gravação falhou. Confirma o UUID
                 // diretamente no servidor ANTES de desfazer o estado local.
-                const estadoServidor = await stageEsperarVendaNoServidor(a.id, 2, 700, 4500);
-                if (estadoServidor && estadoServidor.ok && estadoServidor.estado === 'APROVADA') {
+                let estadoServidor = await stageEsperarVendaNoServidor(a.id, 2, 700, 4500);
+                // Repetir pelo mesmo UUID também completa uma gravação parcial.
+                if (estadoServidor && estadoServidor.ok && estadoServidor.emVendas &&
+                    estadoServidor.aprovacaoCompleta === false) {
+                    try {
+                        const reparo = await fetchFromGS('aprovarVenda', parametrosAprovacao,
+                            { cache: false, dedupe: false, retries: 0, timeoutMs: 25000 });
+                        if (stageAprovacaoConfirmada(reparo)) {
+                            estadoServidor = reparo;
+                            if (reparo.venda) stageMesclarVendaAprovadaResposta(reparo.venda);
+                        }
+                    } catch (erroReparo) { console.warn('UNIFICADA ainda precisa de reparo:', erroReparo); }
+                }
+                if (stageAprovacaoConfirmada(estadoServidor)) {
                     a.status = 'Aprovado';
                     a.finalizada = true;
                     a.instalacaoStatus = 'Aguardando';
@@ -2353,12 +2366,14 @@ async function fecharModalAtivacao() {
                     stageInvalidarCacheRede();
                     stageMarcarSyncNecessaria('operacional');
                     stageSincronizarSeMudou(false).catch(() => {});
-                    alert('✅ A venda foi aprovada no servidor. A confirmação demorou, mas nenhum dado foi perdido.');
+                    alert('✅ Aprovação confirmada em VENDAS e UNIFICADA.');
                 } else {
                     Object.assign(a, snapshot);
                     salvarDB();
-                    if (estadoServidor && estadoServidor.ok && estadoServidor.estado === 'PENDENTE') {
-                        alert('⚠️ O servidor respondeu, mas a venda continua pendente. Tente aprovar novamente.');
+                    if (estadoServidor && estadoServidor.ok && estadoServidor.emVendas) {
+                        alert('⚠️ A venda está em VENDAS, mas a UNIFICADA ainda não foi confirmada. Execute diagnosticarUnificada no Apps Script e confira o erro: ' + erroAprovacao.message);
+                    } else if (estadoServidor && estadoServidor.ok && estadoServidor.estado === 'PENDENTE') {
+                        alert('⚠️ A venda continua pendente. ' + erroAprovacao.message + '\nTente aprovar novamente após corrigir o erro.');
                     } else {
                         alert('⚠️ Não foi possível confirmar a aprovação agora. A venda foi mantida no CRM e será reconciliada automaticamente na próxima conexão.');
                     }
