@@ -129,7 +129,7 @@ function dataParaBR(d) {
 }
 
 // ===== CONFIGURAÇÕES =====
-const GOOGLE_SHEET_VENDAS_URL = 'https://script.google.com/macros/s/AKfycbwSnjcwGLyqcdTrjcNetQLv09Rjjli6fVurJmRoXGp6uayLgaF3KVMuhecss-_1IOcMaw/exec';
+const GOOGLE_SHEET_VENDAS_URL = 'https://script.google.com/macros/s/AKfycbyz-2KrRLR6TU1aiGZAMMGuyglPOlQf1I2yB-e8vk94IGNzr_-7EdAsVaeUvQ0HM2gOfQ/exec';
 const STAGE_FRONTEND_VERSAO = '20260924-STABLE-SYNC-6';
 
 let sessao = null;
